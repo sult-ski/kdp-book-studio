@@ -50,22 +50,43 @@ jobs:
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=moderate
         continue-on-error: true
-      - name: Preview compatible dependency fixes
+      - name: Preview tooling upgrades
         run: |
+          cp package.json /tmp/original-package.json
           cp package-lock.json /tmp/original-lock.json
+          npm view workbox-build@latest version dependencies.glob
+          npm view vite-plugin-pwa@latest version peerDependencies
+          npm view glob@latest version engines dependencies.minimatch
+          npm view minimatch@latest version engines
+          npm install --save-dev --package-lock-only --ignore-scripts 'vite@^8.4.1' 'vite-plugin-pwa@latest'
           npm audit fix --package-lock-only --ignore-scripts || true
+          if ! npm audit --audit-level=moderate; then
+            # Use nested override syntax with a version for the parent itself.
+            node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          const p=JSON.parse(fs.readFileSync('package.json','utf8'));
+          const version=(name)=>execFileSync('npm',['view',name+'@latest','version'],{encoding:'utf8'}).trim();
+          p.overrides={...p.overrides,'workbox-build':{glob:{'.':version('glob'),minimatch:version('minimatch')}}};
+          fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
+          JS
+            npm install --package-lock-only --ignore-scripts
+          fi
+          npm audit --audit-level=moderate
+          npm ci
+          npm test
+          npm run build
           node --input-type=module <<'JS'
           import fs from 'node:fs';
-          const old = JSON.parse(fs.readFileSync('/tmp/original-lock.json','utf8'));
-          const next = JSON.parse(fs.readFileSync('package-lock.json','utf8'));
-          for (const key of new Set([...Object.keys(old.packages), ...Object.keys(next.packages)])) {
-            if (JSON.stringify(old.packages[key]) !== JSON.stringify(next.packages[key])) {
-              console.log('LOCK_DELTA '+JSON.stringify([key,next.packages[key] ?? null]));
-            }
+          const old=JSON.parse(fs.readFileSync('/tmp/original-lock.json','utf8'));
+          const next=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          console.log('PACKAGE_CANDIDATE '+JSON.stringify(JSON.parse(fs.readFileSync('package.json','utf8'))));
+          console.log('LOCK_META '+JSON.stringify(Object.fromEntries(Object.entries(next).filter(([k])=>k!=='packages'))));
+          for(const k of new Set([...Object.keys(old.packages),...Object.keys(next.packages)])){
+            if(JSON.stringify(old.packages[k])!==JSON.stringify(next.packages[k]))console.log('LOCK_DELTA '+JSON.stringify([k,next.packages[k]??null]));
           }
           console.log('LOCK_PREVIEW_COMPLETE');
           JS
-          npm audit --audit-level=high
         continue-on-error: true
       - name: Screen tracked history for common credential formats
         shell: bash
