@@ -24,6 +24,54 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Browser smoke test (synthetic PDF and offline reload)
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/kdp-browser-smoke" --no-package-lock --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/kdp-preview.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:4173/ >/dev/null; then break; fi
+            sleep 1
+          done
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { pathToFileURL } from 'node:url';
+          import { PDFDocument, StandardFonts } from 'pdf-lib';
+          const { chromium } = await import(pathToFileURL(process.env.RUNNER_TEMP + '/kdp-browser-smoke/node_modules/playwright/index.mjs').href);
+          const browser=await chromium.launch({channel:'chrome',headless:true});
+          try {
+            const context=await browser.newContext();
+            const origin='http://127.0.0.1:4173';
+            const external=[], errors=[];
+            context.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(origin+'/'))external.push(new URL(r.url()).origin)});
+            const page=await context.newPage();
+            page.on('pageerror',e=>errors.push(e.message));
+            const pdf=await PDFDocument.create();
+            const font=await pdf.embedFont(StandardFonts.Helvetica);
+            for(let i=0;i<24;i++){const p=pdf.addPage([432,648]);p.drawText('Synthetic browser verification page '+(i+1),{x:72,y:576,size:12,font});}
+            const bytes=Buffer.from(await pdf.save());
+            async function checkInterior(){
+              await page.locator('#file').setInputFiles({name:'synthetic-smoke.pdf',mimeType:'application/pdf',buffer:bytes});
+              await page.locator('#trim').selectOption('6x9');
+              await page.locator('#settings button[type=submit]').click();
+              await page.locator('#result .verdict').waitFor({state:'visible',timeout:90000});
+              assert.ok((await page.locator('#result').innerText()).trim().length>0);
+            }
+            await page.goto(origin+'/',{waitUntil:'networkidle'});
+            await page.evaluate(()=>navigator.serviceWorker.ready);
+            await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller),{},{timeout:30000});
+            await checkInterior();
+            await context.setOffline(true);
+            await page.reload({waitUntil:'load'});
+            await checkInterior();
+            assert.deepEqual(external,[],'Unexpected external requests');
+            assert.deepEqual(errors,[],'Uncaught browser errors');
+            console.log('BROWSER_SMOKE_PASS: PDF report online and offline; no external requests or uncaught page errors');
+          } finally {await browser.close();}
+          JS
   dependency-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
