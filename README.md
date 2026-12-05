@@ -57,10 +57,12 @@ The owner uses this on real books, so it doesn't claim more than it can do:
 
 ## Run it locally
 
+Use Node.js 24 LTS and npm.
+
 ```
-npm install
+npm ci
 npm run dev       # open the local URL
-npm test          # engine tests (Node 18+)
+npm test          # engine tests (Node.js 24 LTS)
 npm run build && npm run preview   # production build, served with the same security headers as Vercel
 ```
 
@@ -83,6 +85,10 @@ npx vercel deploy --prod   # production, only after the owner approves
 - `src/ui/styles.css`: the styles.
 - `public/pdfjs/`: pdf.js fonts, cmaps and image decoders. `npm run assets` copies them from node_modules; it runs before dev and build, and the folder is git-ignored.
 - `PLAN.md`: the milestone plan. Phase 1 (interior preflight) is complete. Later phases cover a cover checker, a spine calculator and auto-fixes.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development and review guidance, [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities without exposing private manuscripts.
 
 ## License
 
