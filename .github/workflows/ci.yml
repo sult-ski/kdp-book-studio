@@ -1,0 +1,116 @@
+name: Tests and build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Browser smoke test (synthetic PDF and offline reload)
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/kdp-browser-smoke" --no-package-lock --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/kdp-preview.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:4173/ >/dev/null; then break; fi
+            sleep 1
+          done
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { pathToFileURL } from 'node:url';
+          import { PDFDocument, StandardFonts } from 'pdf-lib';
+          const { chromium } = await import(pathToFileURL(process.env.RUNNER_TEMP + '/kdp-browser-smoke/node_modules/playwright/index.mjs').href);
+          const browser=await chromium.launch({channel:'chrome',headless:true});
+          try {
+            const context=await browser.newContext();
+            const origin='http://127.0.0.1:4173';
+            const external=[], errors=[];
+            context.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(origin+'/'))external.push(new URL(r.url()).origin)});
+            const page=await context.newPage();
+            page.on('pageerror',e=>errors.push(e.message));
+            const pdf=await PDFDocument.create();
+            const font=await pdf.embedFont(StandardFonts.Helvetica);
+            for(let i=0;i<24;i++){const p=pdf.addPage([432,648]);p.drawText('Synthetic browser verification page '+(i+1),{x:72,y:576,size:12,font});}
+            const bytes=Buffer.from(await pdf.save());
+            async function checkInterior(){
+              await page.locator('#file').setInputFiles({name:'synthetic-smoke.pdf',mimeType:'application/pdf',buffer:bytes});
+              await page.locator('#trim').selectOption('6x9');
+              await page.locator('#settings button[type=submit]').click();
+              await page.locator('#result .verdict').waitFor({state:'visible',timeout:90000});
+              assert.ok((await page.locator('#result').innerText()).trim().length>0);
+            }
+            await page.goto(origin+'/',{waitUntil:'networkidle'});
+            await page.evaluate(()=>navigator.serviceWorker.ready);
+            await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller),{},{timeout:30000});
+            await checkInterior();
+            await context.setOffline(true);
+            await page.reload({waitUntil:'load'});
+            await checkInterior();
+            assert.deepEqual(external,[],'Unexpected external requests');
+            assert.deepEqual(errors,[],'Uncaught browser errors');
+            console.log('BROWSER_SMOKE_PASS: PDF report online and offline; no external requests or uncaught page errors');
+          } finally {await browser.close();}
+          JS
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm audit --audit-level=moderate
+
+  security-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=moderate
+      - name: Screen tracked history for common credential formats
+        shell: bash
+        run: |
+          pattern='(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|sk-(proj-)?[A-Za-z0-9_-]{30,}|sk_live_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----)'
+          count=0
+          hits=0
+          while IFS= read -r revision; do
+            count=$((count + 1))
+            if git grep -I -l -E "$pattern" "$revision" -- . ':!package-lock.json' ':!.github/workflows/ci.yml'; then
+              hits=$((hits + 1))
+            else
+              status=$?
+              if [ "$status" -ne 1 ]; then exit "$status"; fi
+            fi
+          done < <(git rev-list HEAD)
+          echo "History revisions screened: $count; revisions with candidate credential patterns: $hits"
+          if [ "$hits" -gt 0 ]; then exit 1; fi
