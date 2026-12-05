@@ -58,7 +58,7 @@ jobs:
           npm view vite-plugin-pwa@latest version peerDependencies
           npm view glob@latest version engines dependencies.minimatch
           npm view minimatch@latest version engines
-          npm install --save-dev --package-lock-only --ignore-scripts 'vite@^8.4.1' 'vite-plugin-pwa@latest'
+          npm install --save-dev --package-lock-only --ignore-scripts 'vite@^8.4.1' 'vite-plugin-pwa@latest' 'esbuild@latest'
           npm audit fix --package-lock-only --ignore-scripts || true
           if ! npm audit --audit-level=moderate; then
             # Use nested override syntax with a version for the parent itself.
