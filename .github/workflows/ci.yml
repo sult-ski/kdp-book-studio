@@ -35,3 +35,52 @@ jobs:
         with:
           node-version: '24'
       - run: npm audit --audit-level=high
+
+  security-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=moderate
+        continue-on-error: true
+      - name: Preview compatible dependency fixes
+        run: |
+          cp package-lock.json /tmp/original-lock.json
+          npm audit fix --package-lock-only --ignore-scripts || true
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const old = JSON.parse(fs.readFileSync('/tmp/original-lock.json','utf8'));
+          const next = JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          for (const key of new Set([...Object.keys(old.packages), ...Object.keys(next.packages)])) {
+            if (JSON.stringify(old.packages[key]) !== JSON.stringify(next.packages[key])) {
+              console.log('LOCK_DELTA '+JSON.stringify([key,next.packages[key] ?? null]));
+            }
+          }
+          console.log('LOCK_PREVIEW_COMPLETE');
+          JS
+          npm audit --audit-level=high
+        continue-on-error: true
+      - name: Screen tracked history for common credential formats
+        shell: bash
+        run: |
+          pattern='(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|sk-(proj-)?[A-Za-z0-9_-]{30,}|sk_live_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----)'
+          count=0
+          hits=0
+          while IFS= read -r revision; do
+            count=$((count + 1))
+            if git grep -I -l -E "$pattern" "$revision" -- . ':!package-lock.json' ':!.github/workflows/ci.yml'; then
+              hits=$((hits + 1))
+            else
+              status=$?
+              if [ "$status" -ne 1 ]; then exit "$status"; fi
+            fi
+          done < <(git rev-list HEAD)
+          echo "History revisions screened: $count; revisions with candidate credential patterns: $hits"
+          if [ "$hits" -gt 0 ]; then exit 1; fi
