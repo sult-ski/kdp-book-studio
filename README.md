@@ -47,12 +47,12 @@ The owner uses this on real books, so it doesn't claim more than it can do:
 
 ## Tech stack
 
-- **Vite 5** + vanilla JavaScript (JSDoc types), with no UI framework.
+- **Vite 8** + vanilla JavaScript (JSDoc types), with no UI framework.
 - **pdf-lib** (MIT) reads the PDF structure: fonts, annotations, encryption, transparency.
 - **pdfjs-dist** (Apache-2.0) renders pages to an `OffscreenCanvas` at 100 DPI to measure ink against margins. It also reads operator lists for image DPI and text positions for text vs art.
 - **Web Worker** for the whole engine, so the page stays responsive on long books and progress is shown page by page.
 - **vite-plugin-pwa** for offline use and installation. **Inter** via `@fontsource-variable/inter`.
-- **Node tests**: 60 tests over PDFs generated with pdf-lib, including real embedded fonts. The engine has no DOM code, so the same code runs in the worker and in Node.
+- **Node tests**: 172 passing checks (2 skipped in the current CI configuration) over PDFs generated with pdf-lib, including real embedded fonts. The engine has no DOM code, so the same code runs in the worker and in Node.
 - Hosted on **Vercel**, with security headers in `vercel.json`.
 
 ## Run it locally
